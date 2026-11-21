@@ -8,6 +8,9 @@ import '../../data/repositories/repository_exception.dart';
 import '../widgets/status_chip.dart';
 import 'report_detail_page.dart';
 import 'admin_settings_page.dart';
+import '../widgets/admin_dashboard_extras.dart';
+import 'feed_management_preview_page.dart';
+import 'comments_moderation_preview_page.dart';
 
 /// Staff dashboard. All displayed data comes from the shared repository.
 class ReportListPage extends StatefulWidget {
@@ -28,6 +31,8 @@ class _ReportListPageState extends State<ReportListPage> {
   ReportStatus? _filter;
   String _search = '';
   bool _navReports = false;
+  bool _showFeed = false;
+  bool _showModeration = false;
   bool _loading = true;
   String? _error;
   List<IncidentReport> _reports = const [];
@@ -94,7 +99,15 @@ class _ReportListPageState extends State<ReportListPage> {
   }
 
   void _jumpToOverview() {
-    setState(() => _navReports = false);
+    setState(() {
+      _navReports = false;
+      _showFeed = false;
+      _showModeration = false;
+      _filter = null;
+      _search = '';
+    });
+    // Overview always displays unfiltered reports from the repository.
+    _load();
     if (_pageScroll.hasClients) {
       _pageScroll.animateTo(
         0,
@@ -105,16 +118,23 @@ class _ReportListPageState extends State<ReportListPage> {
   }
 
   void _jumpToReports() {
-    setState(() => _navReports = true);
-    final target = _reportsKey.currentContext;
-    if (target != null) {
-      Scrollable.ensureVisible(
-        target,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOut,
-        alignment: 0.04,
-      );
-    }
+    setState(() {
+      _navReports = true;
+      _showFeed = false;
+      _showModeration = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _reportsKey.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOut,
+          alignment: 0.04,
+        );
+      }
+    });
   }
 
   void _openSettings() {
@@ -123,12 +143,28 @@ class _ReportListPageState extends State<ReportListPage> {
     ).push(MaterialPageRoute<void>(builder: (_) => const AdminSettingsPage()));
   }
 
+  void _openFeed() {
+    setState(() {
+      _showFeed = true;
+      _showModeration = false;
+    });
+  }
+
+  void _openModeration() {
+    setState(() {
+      _showFeed = false;
+      _showModeration = true;
+      _navReports = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final email = Supabase.instance.client.auth.currentUser?.email ?? '';
     final compactActions = MediaQuery.sizeOf(context).width < 680;
+    final hasDesktopSidebar = MediaQuery.sizeOf(context).width >= 1120;
     final total = _counts.values.fold<int>(0, (sum, count) => sum + count);
 
     return Scaffold(
@@ -167,18 +203,6 @@ class _ReportListPageState extends State<ReportListPage> {
           ],
         ),
         actions: [
-          if (compactActions)
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: _openSettings,
-              icon: const Icon(Icons.settings_outlined),
-            )
-          else
-            TextButton.icon(
-              onPressed: _openSettings,
-              icon: const Icon(Icons.settings_outlined, size: 19),
-              label: const Text('Settings'),
-            ),
           PopupMenuButton<_AccountAction>(
             tooltip: email.isEmpty ? 'Account' : email,
             onSelected: (action) {
@@ -188,8 +212,8 @@ class _ReportListPageState extends State<ReportListPage> {
                 _openSettings();
               }
             },
-            itemBuilder: (context) => const [
-              PopupMenuItem(
+            itemBuilder: (context) => [
+              const PopupMenuItem(
                 value: _AccountAction.profile,
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -197,8 +221,17 @@ class _ReportListPageState extends State<ReportListPage> {
                   title: Text('My account'),
                 ),
               ),
-              PopupMenuDivider(),
-              PopupMenuItem(
+              if (!hasDesktopSidebar)
+                const PopupMenuItem(
+                  value: _AccountAction.settings,
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.settings_outlined),
+                    title: Text('Settings'),
+                  ),
+                ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
                 value: _AccountAction.signOut,
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -244,12 +277,24 @@ class _ReportListPageState extends State<ReportListPage> {
                   child: _StaffSidebar(
                     onOverview: _jumpToOverview,
                     onReports: _jumpToReports,
+                    onFeed: _openFeed,
+                    onModeration: _openModeration,
                     onSettings: _openSettings,
-                    activeReports: _navReports,
+                    activeReports: _navReports && !_showFeed && !_showModeration,
+                    activeFeed: _showFeed,
+                    activeModeration: _showModeration,
                   ),
                 ),
               Expanded(
-                child: Center(
+                child: _showModeration
+                    ? CommentsModerationPreviewPage(
+                        onReturnToReports: _jumpToReports,
+                      )
+                    : _showFeed
+                        ? CampusFeedManagementPreviewPage(
+                            onReturnToReports: _jumpToReports,
+                          )
+                        : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1150),
                     child: RefreshIndicator(
@@ -263,20 +308,68 @@ class _ReportListPageState extends State<ReportListPage> {
                           52,
                         ),
                         children: [
-                          _DashboardHero(total: _loading ? null : total),
-                          const SizedBox(height: 26),
-                          _SectionHeading(
-                            title: 'At a glance',
-                            subtitle: 'Report status across the campus',
-                          ),
-                          const SizedBox(height: 16),
-                          _SummaryRow(
-                            counts: _counts,
-                            selected: _filter,
-                            onTap: _setFilter,
-                          ),
-                          const SizedBox(height: 30),
-                          Card(
+                          if (!desktop)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    key: const Key('admin-open-campus-feed-mobile'),
+                                    onPressed: _openFeed,
+                                    icon: const Icon(Icons.groups_outlined),
+                                    label: const Text('Campus Feed'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: const Key('admin-open-moderation-mobile'),
+                                    onPressed: _openModeration,
+                                    icon: const Icon(Icons.chat_bubble_outline_rounded),
+                                    label: const Text('Moderation'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (!_navReports) ...[
+                            _DashboardHero(total: _loading ? null : total),
+                            const SizedBox(height: 20),
+                            _SectionHeading(
+                              title: 'At a glance',
+                              subtitle: 'Live report status across campus',
+                            ),
+                            const SizedBox(height: 16),
+                            _SummaryRow(
+                              counts: _counts,
+                              selected: null,
+                              onTap: (status) {
+                                _setFilter(status);
+                                _jumpToReports();
+                              },
+                            ),
+                            const SizedBox(height: 20),
+                            AdminDashboardExtras(
+                              reports: _reports,
+                              loading: _loading,
+                              error: _error,
+                              onRetry: _load,
+                              onOpenReport: _open,
+                              onViewReports: _jumpToReports,
+                              onViewFeed: _openFeed,
+                              onViewModeration: _openModeration,
+                            ),
+                          ] else ...[
+                            _SectionHeading(
+                              title: 'Incident reports',
+                              subtitle: 'Search, filter and manage reports.',
+                            ),
+                            const SizedBox(height: 18),
+                            _SummaryRow(
+                              counts: _counts,
+                              selected: _filter,
+                              onTap: _setFilter,
+                            ),
+                            const SizedBox(height: 20),
+                            Card(
                             key: _reportsKey,
                             child: Padding(
                               padding: const EdgeInsets.all(23),
@@ -339,6 +432,7 @@ class _ReportListPageState extends State<ReportListPage> {
                           ),
                           const SizedBox(height: 14),
                           ..._buildBody(context),
+                          ],
                         ],
                       ),
                     ),
@@ -472,19 +566,27 @@ class _ReportListPageState extends State<ReportListPage> {
   }
 }
 
-enum _AccountAction { profile, signOut }
+enum _AccountAction { profile, settings, signOut }
 
 class _StaffSidebar extends StatelessWidget {
   const _StaffSidebar({
     required this.onOverview,
     required this.onReports,
+    required this.onFeed,
+    required this.onModeration,
     required this.onSettings,
     required this.activeReports,
+    required this.activeFeed,
+    required this.activeModeration,
   });
   final VoidCallback onOverview;
   final VoidCallback onReports;
+  final VoidCallback onFeed;
+  final VoidCallback onModeration;
   final VoidCallback onSettings;
   final bool activeReports;
+  final bool activeFeed;
+  final bool activeModeration;
 
   @override
   Widget build(BuildContext context) {
@@ -511,7 +613,7 @@ class _StaffSidebar extends StatelessWidget {
             _SideNavItem(
               label: 'Overview',
               icon: Icons.space_dashboard_outlined,
-              selected: !activeReports,
+              selected: !activeReports && !activeFeed && !activeModeration,
               onTap: onOverview,
             ),
             _SideNavItem(
@@ -519,6 +621,18 @@ class _StaffSidebar extends StatelessWidget {
               icon: Icons.assignment_outlined,
               selected: activeReports,
               onTap: onReports,
+            ),
+            _SideNavItem(
+              label: 'Campus Feed',
+              icon: Icons.groups_outlined,
+              selected: activeFeed,
+              onTap: onFeed,
+            ),
+            _SideNavItem(
+              label: 'Moderation',
+              icon: Icons.chat_bubble_outline_rounded,
+              selected: activeModeration,
+              onTap: onModeration,
             ),
             const Spacer(),
             _SideNavItem(

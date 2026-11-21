@@ -67,6 +67,8 @@ flutter:
     - assets/demo/corridor-light.jpg
     - assets/demo/corridor-side.jpg
     - assets/demo/corridor-fixture.jpg
+    - assets/demo/admin_media_sample.mp4
+    - assets/demo/admin_media_sample_poster.jpg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -7,6 +7,7 @@ import '../../data/models/report_status.dart';
 import '../../data/repositories/incident_report_repository.dart';
 import '../../data/repositories/repository_exception.dart';
 import '../widgets/status_chip.dart';
+import '../widgets/report_media_gallery.dart';
 
 /// Staff-only report details. Repository rules and write permissions are unchanged.
 class ReportDetailPage extends StatefulWidget {
@@ -174,9 +175,7 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
           onSelected: (value) => setState(() => _selected = value),
           onSave: _selected == report.status ? null : _saveStatus,
         );
-        final media = hasMedia
-            ? _MediaPreview(url: _photoUrl, error: _photoError)
-            : const _MediaEmptyNote();
+        final media = _MediaPreview(url: _photoUrl, error: _photoError);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 52),
           child: Center(
@@ -209,8 +208,10 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
                     )
                   else ...[
                     details,
-                    const SizedBox(height: 16),
-                    media,
+                    if (hasMedia) ...[
+                      const SizedBox(height: 16),
+                      media,
+                    ],
                   ],
                 ],
               ),
@@ -222,37 +223,6 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
   }
 }
 
-class _MediaEmptyNote extends StatelessWidget {
-  const _MediaEmptyNote();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 17),
-        child: Row(
-          children: [
-            Icon(
-              Icons.image_not_supported_outlined,
-              size: 20,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'No photo attached',
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _MediaPreview extends StatelessWidget {
   const _MediaPreview({required this.url, required this.error});
   final String? url;
@@ -260,60 +230,19 @@ class _MediaPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget media;
-    if (url == null) {
-      media = _MediaPlaceholder(error ?? 'Photo unavailable');
-    } else {
-      media = Image.network(
-        url!,
-        fit: BoxFit.contain,
-        loadingBuilder: (context, image, progress) => progress == null
-            ? image
-            : const Center(child: CircularProgressIndicator()),
-        errorBuilder: (context, error, stack) =>
-            const _MediaPlaceholder('Could not load photo'),
-      );
-    }
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(17, 17, 17, 12),
-            child: Text(
-              'Attached photo',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          AspectRatio(
-            aspectRatio: 4 / 3,
-            child: ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              child: media,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MediaPlaceholder extends StatelessWidget {
-  const _MediaPlaceholder(this.message);
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.broken_image_outlined, size: 35),
-          const SizedBox(height: 10),
-          Text(message),
-        ],
-      ),
+    // Only the existing, authorised, short-lived signed photo is displayed.
+    // Multi-attachment data will require the approved Member 4 API contract.
+    return ReportMediaGallery(
+      items: url == null
+          ? const <ReportMediaItem>[]
+          : [
+              ReportMediaItem.signedPhoto(
+                id: 'existing-report-photo',
+                label: 'Attached photo',
+                source: url!,
+              ),
+            ],
+      emptyMessage: error ?? 'Photo unavailable',
     );
   }
 }

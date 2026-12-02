@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'; // 引入 Supabase
 
 import 'preview_theme.dart';
 import 'app_appearance.dart';
@@ -12,6 +13,11 @@ class ProfileV2Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 获取当前登录的真实用户
+    final user = Supabase.instance.client.auth.currentUser;
+    final displayName = user?.userMetadata?['full_name'] as String? ?? 'Student Account';
+    final userEmail = user?.email ?? 'No email linked';
+
     return SafeArea(
       child: ListView(
         key: const Key('profile-v2-list'),
@@ -47,7 +53,7 @@ class ProfileV2Page extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Student account',
+                        displayName, // 使用真实的姓名
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
@@ -56,7 +62,7 @@ class ProfileV2Page extends StatelessWidget {
                       ),
                       SizedBox(height: 6),
                       Text(
-                        'Email available after account integration',
+                        userEmail, // 使用真实的邮箱
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.5,
@@ -118,14 +124,6 @@ class ProfileV2Page extends StatelessWidget {
               ),
             ),
           ),
-          if (onSignOut == null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Sign out becomes available when authentication is connected.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: AdaptivePalette.muted),
-            ),
-          ],
         ],
       ),
     );

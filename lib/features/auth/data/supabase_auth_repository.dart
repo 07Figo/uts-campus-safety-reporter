@@ -4,8 +4,6 @@ import '../../../data/models/user_role.dart';
 import '../../../data/repositories/profile_repository.dart';
 import 'auth_repository.dart';
 
-/// Real student authentication. The existing mock preview is unchanged.
-/// Uses the same Supabase client, profiles table and role rules as Web Admin.
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository({SupabaseClient? client})
     : _client = client ?? Supabase.instance.client,
@@ -54,4 +52,21 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() => _client.auth.signOut();
+
+  @override
+  Future<String?> getCurrentRole() async {
+    final session = _client.auth.currentSession;
+    if (session == null) return null;
+
+    try {
+      final role = await _profiles.fetchMyRole();
+      if (role != UserRole.student) {
+        await _client.auth.signOut(); 
+        return null;
+      }
+      return UserRole.student.dbValue;
+    } catch (_) {
+      return null;
+    }
+  }
 }

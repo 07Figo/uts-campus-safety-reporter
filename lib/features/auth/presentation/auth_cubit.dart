@@ -5,8 +5,22 @@ import 'auth_state.dart';
 class AuthCubit extends Cubit<AuthState> {
   final AuthRepository repository;
   
-  // 这里把初始状态从 AuthInitial 改为 AuthUnauthenticated，直接显示登录页
-  AuthCubit(this.repository) : super(const AuthUnauthenticated()); 
+  AuthCubit(this.repository) : super(const AuthLoading()) {
+    _checkSession(); 
+  }
+
+  Future<void> _checkSession() async {
+    try {
+      final role = await repository.getCurrentRole();
+      if (role != null) {
+        emit(AuthAuthenticated(role: role));
+      } else {
+        emit(const AuthUnauthenticated());
+      }
+    } catch (e) {
+      emit(const AuthUnauthenticated());
+    }
+  }
 
   Future<void> signUp(String email, String password) async {
     emit(const AuthLoading());
@@ -30,7 +44,9 @@ class AuthCubit extends Cubit<AuthState> {
 
   Future<void> signOut() async {
     emit(const AuthLoading());
-    await repository.signOut();
+    try {
+      await repository.signOut();
+    } catch (_) {}
     emit(const AuthUnauthenticated()); 
   }
 }

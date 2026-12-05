@@ -1,7 +1,45 @@
 import 'package:flutter/material.dart';
 
+import '../data/models/feed_item.dart';
+import '../data/models/report_category.dart';
+import '../data/models/report_status.dart' as db;
+import '../data/repositories/comment_repository.dart';
+import '../data/repositories/repository_exception.dart';
+import '../features/live/live_backend.dart';
 import 'demo_data.dart';
 import 'preview_theme.dart';
+
+/// Live Feed item -> the card model this page already renders.
+DemoReport feedItemToCard(FeedItem item) => DemoReport(
+  id: item.id,
+  title: item.title,
+  category: item.category.label,
+  location: item.locationLabel,
+  description: item.description,
+  status: switch (item.status) {
+    db.ReportStatus.pending => ReportStatus.pending,
+    db.ReportStatus.inProgress => ReportStatus.inProgress,
+    db.ReportStatus.resolved => ReportStatus.resolved,
+  },
+  createdAt: item.createdAt.toLocal(),
+  icon: switch (item.category) {
+    ReportCategory.safetyHazard => Icons.warning_amber_rounded,
+    ReportCategory.facilityDamage => Icons.handyman_outlined,
+    ReportCategory.suspiciousActivity => Icons.visibility_outlined,
+    ReportCategory.lighting => Icons.lightbulb_outline_rounded,
+    ReportCategory.other => Icons.description_outlined,
+  },
+);
+
+/// Live filter chips: map the UI groups onto the database categories.
+bool feedItemMatchesFilter(FeedItem item, String filter) => switch (filter) {
+  'Safety' => item.category == ReportCategory.safetyHazard ||
+      item.category == ReportCategory.suspiciousActivity,
+  'Facilities' => item.category == ReportCategory.facilityDamage,
+  'Maintenance' => item.category == ReportCategory.lighting ||
+      item.category == ReportCategory.other,
+  _ => true,
+};
 
 /// Member 2 UI enhancement: an isolated, interactive DEMO of Campus Reports.
 ///
@@ -11,9 +49,20 @@ import 'preview_theme.dart';
 /// IMPORTANT: incident_reports currently has owner-only student SELECT RLS.
 /// Never query other students' private incident_reports directly for a feed.
 class CampusFeedPreviewPage extends StatefulWidget {
-  const CampusFeedPreviewPage({super.key, this.onOpenReport});
+  const CampusFeedPreviewPage({
+    super.key,
+    this.onOpenReport,
+    this.live,
+    this.onOpenOwnLiveReport,
+  });
 
   final ValueChanged<DemoReport>? onOpenReport;
+
+  /// Live mode: real anonymised Feed, reactions and comments (Supabase).
+  final LiveBackend? live;
+
+  /// Live mode: "View details" on your own report (full live Details).
+  final ValueChanged<String>? onOpenOwnLiveReport;
 
   @override
   State<CampusFeedPreviewPage> createState() => _CampusFeedPreviewPageState();
@@ -45,7 +94,117 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
     ],
   };
 
+  // ---- Live mode -------------------------------------------------------
+  bool get _live => widget.live != null;
+  List<FeedItem> _liveItems = const [];
+  bool _liveLoading = false;
+  String? _liveError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_live) _loadLive();
+  }
+
+  Future<void> _loadLive() async {
+    setState(() {
+      _liveLoading = true;
+      _liveError = null;
+    });
+    try {
+      final items = await widget.live!.feed.fetchFeed(limit: 50);
+      if (!mounted) return;
+      setState(() {
+        _liveItems = items;
+        _liveLoading = false;
+      });
+    } on RepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _liveError = e.message;
+        _liveLoading = false;
+      });
+    }
+  }
+
+  FeedItem? _liveItem(String id) {
+    for (final item in _liveItems) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  Future<void> _toggleNoticedLive(FeedItem item) async {
+    final on = !item.noticedByMe;
+    void apply(FeedItem next) => setState(() {
+      _liveItems = [for (final i in _liveItems) i.id == next.id ? next : i];
+    });
+    apply(item.copyWith(
+      noticedByMe: on,
+      noticedCount: item.noticedCount + (on ? 1 : -1),
+    ));
+    try {
+      await widget.live!.feed.setNoticed(item.id, on);
+    } on RepositoryException catch (e) {
+      if (!mounted) return;
+      apply(item); // undo
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<List<_DemoComment>> _loadLiveComments(String reportId) async {
+    final comments = await widget.live!.comments.fetchComments(reportId);
+    return [
+      for (final c in comments)
+        _DemoComment(
+          id: c.id,
+          author: c.authorLabel,
+          message: c.body,
+          createdAt: c.createdAt.toLocal(),
+          isStaff: c.isStaff,
+          own: c.isMine,
+          helpfulCount: c.helpfulCount,
+          helpfulByMe: c.helpfulByMe,
+          replyTo: c.replyTo,
+        ),
+    ];
+  }
+
+  Future<void> _showLiveComments(DemoReport report) async {
+    final comments = widget.live!.comments;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AdaptivePalette.surface,
+      showDragHandle: true,
+      builder: (_) => _DemoCommentsSheet(
+        reportTitle: report.title,
+        comments: const [],
+        helpfulCommentIds: const {},
+        onToggleHelpful: (_) {},
+        onAdd: (_) {},
+        onDelete: (_) {},
+        live: _LiveCommentActions(
+          load: () => _loadLiveComments(report.id),
+          add: (text) => comments.addComment(report.id, text),
+          delete: comments.deleteComment,
+          setHelpful: comments.setHelpful,
+          validate: CommentRepository.validate,
+        ),
+      ),
+    );
+    if (mounted) _loadLive(); // refresh comment counts
+  }
+
   List<DemoReport> get _visibleReports {
+    if (_live) {
+      return [
+        for (final item in _liveItems)
+          if (feedItemMatchesFilter(item, _category)) feedItemToCard(item),
+      ];
+    }
     final reports = demoReports.where((report) {
       if (_category == 'All') return true;
       if (_category == 'Safety') return report.category == 'Safety Hazard';
@@ -94,8 +253,7 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
     final reports = _visibleReports;
     final narrow = MediaQuery.sizeOf(context).width < 370;
 
-    return SafeArea(
-      child: ListView(
+    final list = ListView(
         key: const Key('campus-feed-scroll'),
         padding: EdgeInsets.fromLTRB(
           narrow ? 15 : 20,
@@ -160,6 +318,7 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
               ],
             ),
           ),
+          if (!_live) ...[
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
@@ -190,6 +349,7 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 25),
           Row(
             children: [
@@ -228,7 +388,19 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
             ),
           ),
           const SizedBox(height: 15),
-          if (reports.isEmpty)
+          if (_live && _liveLoading && _liveItems.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 34),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_live && _liveError != null && _liveItems.isEmpty)
+            Column(
+              children: [
+                Text(_liveError!, style: TextStyle(color: AdaptivePalette.muted)),
+                TextButton(onPressed: _loadLive, child: const Text('Retry')),
+              ],
+            )
+          else if (reports.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
               decoration: BoxDecoration(
@@ -253,23 +425,48 @@ class _CampusFeedPreviewPageState extends State<CampusFeedPreviewPage> {
             )
           else
             for (final report in reports) ...[
-              _FeedReportCard(
-                key: Key('campus-feed-${report.id}'),
-                report: report,
-                noticed: _noticed.contains(report.id),
-                commentCount: _comments[report.id]?.length ?? 0,
-                onNoticed: () => setState(() {
-                  if (!_noticed.add(report.id)) _noticed.remove(report.id);
-                }),
-                onComments: () => _showComments(report),
-                onOpen: widget.onOpenReport == null
-                    ? null
-                    : () => widget.onOpenReport!(report),
-              ),
+              if (_live)
+                _FeedReportCard(
+                  key: Key('campus-feed-${report.id}'),
+                  report: report,
+                  noticed: _liveItem(report.id)?.noticedByMe ?? false,
+                  noticedCount: _liveItem(report.id)?.noticedCount ?? 0,
+                  commentCount: _liveItem(report.id)?.commentCount ?? 0,
+                  showSampleTag: false,
+                  onNoticed: () {
+                    final item = _liveItem(report.id);
+                    if (item != null) _toggleNoticedLive(item);
+                  },
+                  onComments: () => _showLiveComments(report),
+                  onOpen: () {
+                    final item = _liveItem(report.id);
+                    if (item != null && item.isMine) {
+                      widget.onOpenOwnLiveReport?.call(item.id);
+                    } else {
+                      widget.onOpenReport?.call(report);
+                    }
+                  },
+                )
+              else
+                _FeedReportCard(
+                  key: Key('campus-feed-${report.id}'),
+                  report: report,
+                  noticed: _noticed.contains(report.id),
+                  commentCount: _comments[report.id]?.length ?? 0,
+                  onNoticed: () => setState(() {
+                    if (!_noticed.add(report.id)) _noticed.remove(report.id);
+                  }),
+                  onComments: () => _showComments(report),
+                  onOpen: widget.onOpenReport == null
+                      ? null
+                      : () => widget.onOpenReport!(report),
+                ),
               const SizedBox(height: 12),
             ],
         ],
-      ),
+      );
+    return SafeArea(
+      child: _live ? RefreshIndicator(onRefresh: _loadLive, child: list) : list,
     );
   }
 }
@@ -283,10 +480,16 @@ class _FeedReportCard extends StatelessWidget {
     required this.commentCount,
     required this.onNoticed,
     required this.onComments,
+    this.noticedCount = 1,
+    this.showSampleTag = true,
   });
 
   final DemoReport report;
   final bool noticed;
+
+  /// Live: total "I also noticed" from all students. Demo: 1 when noticed.
+  final int noticedCount;
+  final bool showSampleTag;
   final VoidCallback? onOpen;
   final int commentCount;
   final VoidCallback onNoticed;
@@ -409,14 +612,15 @@ class _FeedReportCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                'SAMPLE',
-                style: TextStyle(
-                  color: AdaptivePalette.muted,
-                  fontSize: 10,
-                  letterSpacing: 1.0,
+              if (showSampleTag)
+                Text(
+                  'SAMPLE',
+                  style: TextStyle(
+                    color: AdaptivePalette.muted,
+                    fontSize: 10,
+                    letterSpacing: 1.0,
+                  ),
                 ),
-              ),
             ],
           ),
           if (onOpen != null)
@@ -444,7 +648,7 @@ class _FeedReportCard extends StatelessWidget {
                       : Icons.add_circle_outline_rounded,
                   size: 18,
                 ),
-                label: Text(noticed ? 'Noted · 1' : 'I also noticed'),
+                label: Text(noticed ? 'Noted · $noticedCount' : 'I also noticed'),
                 style: TextButton.styleFrom(
                   foregroundColor: AdaptivePalette.navy,
                 ),
@@ -477,6 +681,9 @@ class _DemoComment {
     required this.createdAt,
     this.isStaff = false,
     this.own = false,
+    this.helpfulCount,
+    this.helpfulByMe = false,
+    this.replyTo,
   });
 
   final String id;
@@ -485,6 +692,30 @@ class _DemoComment {
   final DateTime createdAt;
   final bool isStaff;
   final bool own;
+
+  /// Live only: total Helpful from all students (null in the demo).
+  final int? helpfulCount;
+  final bool helpfulByMe;
+
+  /// Live only: author label of the comment this one replies to.
+  final String? replyTo;
+}
+
+/// Live comment actions (Supabase). Null keeps the local demo behaviour.
+class _LiveCommentActions {
+  const _LiveCommentActions({
+    required this.load,
+    required this.add,
+    required this.delete,
+    required this.setHelpful,
+    required this.validate,
+  });
+
+  final Future<List<_DemoComment>> Function() load;
+  final Future<String> Function(String text) add;
+  final Future<void> Function(String id) delete;
+  final Future<void> Function(String id, bool on) setHelpful;
+  final String? Function(String text) validate;
 }
 
 String _commentTime(DateTime value) {
@@ -501,6 +732,7 @@ class _DemoCommentsSheet extends StatefulWidget {
     required this.onToggleHelpful,
     required this.onAdd,
     required this.onDelete,
+    this.live,
   });
 
   final String reportTitle;
@@ -509,6 +741,7 @@ class _DemoCommentsSheet extends StatefulWidget {
   final ValueChanged<String> onToggleHelpful;
   final ValueChanged<_DemoComment> onAdd;
   final ValueChanged<String> onDelete;
+  final _LiveCommentActions? live;
 
   @override
   State<_DemoCommentsSheet> createState() => _DemoCommentsSheetState();
@@ -519,14 +752,63 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
   late final List<_DemoComment> _comments;
   late final Set<String> _helpfulCommentIds;
 
+  bool _liveLoading = false;
+  bool _liveBusy = false;
+
   @override
   void initState() {
     super.initState();
     _comments = List<_DemoComment>.of(widget.comments);
     _helpfulCommentIds = Set<String>.of(widget.helpfulCommentIds);
+    if (widget.live != null) _reloadLive();
+  }
+
+  Future<void> _reloadLive() async {
+    setState(() => _liveLoading = true);
+    try {
+      final loaded = await widget.live!.load();
+      if (!mounted) return;
+      setState(() {
+        _comments
+          ..clear()
+          ..addAll(loaded);
+        _helpfulCommentIds
+          ..clear()
+          ..addAll(loaded.where((c) => c.helpfulByMe).map((c) => c.id));
+      });
+    } on RepositoryException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _liveLoading = false);
+    }
+  }
+
+  /// Runs one live action, then reloads the comments from the server.
+  Future<void> _liveAction(Future<void> Function() action) async {
+    if (_liveBusy) return;
+    setState(() => _liveBusy = true);
+    try {
+      await action();
+      await _reloadLive();
+    } on RepositoryException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _liveBusy = false);
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _toggleHelpful(String id) {
+    if (widget.live != null) {
+      final on = !_helpfulCommentIds.contains(id);
+      _liveAction(() => widget.live!.setHelpful(id, on));
+      return;
+    }
     setState(() {
       if (!_helpfulCommentIds.add(id)) _helpfulCommentIds.remove(id);
     });
@@ -541,6 +823,17 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
 
   void _submit() {
     final value = _controller.text.trim();
+    if (widget.live != null) {
+      final problem = widget.live!.validate(value);
+      if (problem != null) {
+        _snack(problem);
+        return;
+      }
+      _controller.clear();
+      FocusScope.of(context).unfocus();
+      _liveAction(() => widget.live!.add(value));
+      return;
+    }
     if (value.isEmpty || value.length > 500) return;
     final comment = _DemoComment(
       id: 'local-${DateTime.now().microsecondsSinceEpoch}',
@@ -557,6 +850,10 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
 
   void _delete(_DemoComment comment) {
     if (!comment.own) return;
+    if (widget.live != null) {
+      _liveAction(() => widget.live!.delete(comment.id));
+      return;
+    }
     setState(() {
       _comments.removeWhere((entry) => entry.id == comment.id);
       _helpfulCommentIds.remove(comment.id);
@@ -602,10 +899,14 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Demo only · Authors, comments and Helpful reactions are fictional or local.',
+              widget.live == null
+                  ? 'Demo only · Authors, comments and Helpful reactions are fictional or local.'
+                  : 'Comments are public to students and reviewed by campus staff.',
               style: TextStyle(color: AdaptivePalette.muted, fontSize: 12),
             ),
             const SizedBox(height: 14),
+            if (widget.live != null && (_liveLoading || _liveBusy))
+              const LinearProgressIndicator(minHeight: 2),
             Flexible(
               child: _comments.isEmpty
                   ? Padding(
@@ -646,8 +947,10 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
                     maxLength: 500,
                     maxLines: 1,
                     textInputAction: TextInputAction.send,
-                    decoration: const InputDecoration(
-                      hintText: 'Write a comment (demo)',
+                    decoration: InputDecoration(
+                      hintText: widget.live == null
+                          ? 'Write a comment (demo)'
+                          : 'Write a comment',
                       counterText: '',
                     ),
                     onSubmitted: (_) => _submit(),
@@ -656,8 +959,10 @@ class _DemoCommentsSheetState extends State<_DemoCommentsSheet> {
                 const SizedBox(width: 9),
                 IconButton.filled(
                   key: const Key('feed-comment-send'),
-                  onPressed: _submit,
-                  tooltip: 'Add comment locally',
+                  onPressed: _liveBusy ? null : _submit,
+                  tooltip: widget.live == null
+                      ? 'Add comment locally'
+                      : 'Post comment',
                   icon: const Icon(Icons.arrow_upward_rounded),
                 ),
               ],
@@ -753,7 +1058,9 @@ class _CommentTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  _commentTime(comment.createdAt),
+                  comment.replyTo == null
+                      ? _commentTime(comment.createdAt)
+                      : '${_commentTime(comment.createdAt)} · Reply to ${comment.replyTo}',
                   style: TextStyle(color: AdaptivePalette.muted, fontSize: 11),
                 ),
                 const SizedBox(height: 8),
@@ -781,7 +1088,11 @@ class _CommentTile extends StatelessWidget {
                               : Icons.thumb_up_outlined,
                           size: 15,
                         ),
-                        label: Text(isHelpful ? 'Helpful · 1' : 'Helpful'),
+                        label: Text(switch (comment.helpfulCount) {
+                          null => isHelpful ? 'Helpful · 1' : 'Helpful',
+                          final n when n > 0 => 'Helpful · $n',
+                          _ => 'Helpful',
+                        }),
                         style: TextButton.styleFrom(
                           foregroundColor: isHelpful
                               ? AdaptivePalette.navy

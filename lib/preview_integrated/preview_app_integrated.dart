@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../features/live/live_backend.dart';
+import '../features/live/live_notifications_page.dart';
+import '../features/live/live_report_attachments.dart';
 import '../features/reports/domain/report_record.dart';
 import '../features/reports/data/supabase_reports_adapter.dart';
 import '../features/reports/presentation/report_details_loader.dart';
@@ -52,10 +55,14 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
     super.key,
     this.onSignOut,
     this.reportDetailsBuilder,
+    this.live,
   });
 
   final VoidCallback? onSignOut;
   final Widget Function(String reportId)? reportDetailsBuilder;
+
+  /// Real Supabase backend (live entry point). Null keeps the demo behaviour.
+  final LiveBackend? live;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +77,7 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
         home: _PreviewShell(
           onSignOut: onSignOut,
           reportDetailsBuilder: reportDetailsBuilder,
+          live: live,
         ),
       ),
     );
@@ -77,10 +85,11 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
 }
 
 class _PreviewShell extends StatefulWidget {
-  const _PreviewShell({this.onSignOut, this.reportDetailsBuilder});
+  const _PreviewShell({this.onSignOut, this.reportDetailsBuilder, this.live});
 
   final VoidCallback? onSignOut;
   final Widget Function(String reportId)? reportDetailsBuilder;
+  final LiveBackend? live;
 
   @override
   State<_PreviewShell> createState() => _PreviewShellState();
@@ -117,25 +126,43 @@ class _PreviewShellState extends State<_PreviewShell> {
             index: _selectedIndex,
             children: [
               _HomeScreen(
-                onReportIssue: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const ReportIssuePreviewPage(),
-                  ),
-                ),
+                onReportIssue: () async {
+                  final bloc = context.read<ReportsBloc>();
+                  final submitted = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute<bool>(
+                      builder: (_) => ReportIssuePreviewPage(live: widget.live),
+                    ),
+                  );
+                  // A real submission adds a report: refresh Dashboard/My Reports.
+                  if (submitted == true) bloc.add(const ReportsRequested());
+                },
                 onViewAll: () => setState(() => _selectedIndex = 1),
                 onOpenReport: _openDetails,
                 onNotifications: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const NotificationsV2Page(),
+                      builder: (_) => widget.live == null
+                          ? const NotificationsV2Page()
+                          : LiveNotificationsPage(
+                              repository: widget.live!.notifications,
+                            ),
                     ),
                   );
                 },
               ),
               _MyReportsScreen(onOpenReport: _openDetails),
               CampusFeedPreviewPage(
-                onOpenReport: (report) => _openDemoDetails(
-                  ReportRecord(
+                live: widget.live,
+                // Live Feed: your own report opens the full live Details.
+                onOpenOwnLiveReport: (reportId) => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        widget.reportDetailsBuilder?.call(reportId) ??
+                        const SizedBox.shrink(),
+                  ),
+                ),
+                onOpenReport: (report) {
+                  final record = ReportRecord(
                     id: report.id,
                     title: report.title,
                     category: report.category,
@@ -143,8 +170,28 @@ class _PreviewShellState extends State<_PreviewShell> {
                     description: report.description,
                     status: ReportStatus.values.byName(report.status.name),
                     createdAt: report.createdAt,
-                  ),
-                ),
+                  );
+                  // Live Feed: other students' reports show the anonymised
+                  // summary only (no photos, GPS or reporter).
+                  if (widget.live != null) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _ReportDetailsScreen(
+                          report: record,
+                          attachedPhotos: Text(
+                            'Photos are only visible to the reporter and campus staff.',
+                            style: TextStyle(
+                              color: AdaptivePalette.muted,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  } else {
+                    _openDemoDetails(record);
+                  }
+                },
               ),
               ProfileV2Page(onSignOut: widget.onSignOut),
             ],
@@ -1085,15 +1132,13 @@ class _LiveStudentReportDetailsPageState
       if (state.status == ReportDetailsStatus.loaded && report != null) {
         return _ReportDetailsScreen(
           report: SupabaseReportsAdapter.toRecord(report),
-          attachedPhotos: report.photoPath == null || report.photoPath!.isEmpty
-              ? const DemoAttachedPhotos(photos: [])
-              : Text(
-                  'Photo preview unavailable',
-                  style: TextStyle(
-                    color: AdaptivePalette.muted,
-                    fontSize: 13.5,
-                  ),
-                ),
+          // Real photos/video from private Storage (signed URLs), shown with
+          // the same photo strip and full-screen viewer as the demo.
+          attachedPhotos: LiveReportAttachments(
+            report: report,
+            repository: widget.repository,
+            photosBuilder: (photos) => DemoAttachedPhotos(photos: photos),
+          ),
         );
       }
       final (title, description) = switch (state.status) {
@@ -1196,7 +1241,7 @@ class _ReportDetailsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 9),
                     Text(
-                      report.id,
+                      report.displayId,
                       style: TextStyle(
                         color: AdaptivePalette.muted,
                         fontSize: 12,

@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Supabase (REST, Auth, Storage) needs network access in release APKs. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- "Use GPS" on the Report an Issue form (geolocator). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <application
         android:label="team_repo"
         android:name="${applicationName}"

@@ -43,9 +43,16 @@ class NativeMediaSelection extends ChangeNotifier {
 }
 
 class NativeMediaPickerCard extends StatefulWidget {
-  const NativeMediaPickerCard({super.key, required this.selection});
+  const NativeMediaPickerCard({
+    super.key,
+    required this.selection,
+    this.uploadsOnSubmit = false,
+  });
 
   final NativeMediaSelection selection;
+
+  /// Live mode: the files are uploaded when the report is submitted.
+  final bool uploadsOnSubmit;
 
   @override
   State<NativeMediaPickerCard> createState() => _NativeMediaPickerCardState();
@@ -287,7 +294,9 @@ class _NativeMediaPickerCardState extends State<NativeMediaPickerCard> {
           ),
           const SizedBox(height: 7),
           Text(
-            'Up to 3 photos (5 MB each) and 1 short video (25 MB temporary limit). Local preview only; not uploaded.',
+            widget.uploadsOnSubmit
+                ? 'Up to 3 photos (5 MB each) and 1 short video (25 MB, 30 s). Uploaded privately when you submit.'
+                : 'Up to 3 photos (5 MB each) and 1 short video (25 MB temporary limit). Local preview only; not uploaded.',
             style: TextStyle(color: AdaptivePalette.muted, fontSize: 11.5),
           ),
         ],

@@ -1,5 +1,7 @@
-// Student LIVE AUTH + MY REPORTS integration (separate opt-in entry point).
-// It does NOT submit reports or upload media yet. Those screens remain demos.
+// Student LIVE app (also the default lib/main.dart entry point).
+// Real Supabase: login/session, Dashboard + My Reports, report Details with
+// private photos/video, Report an Issue (camera/gallery, GPS, map, upload),
+// Campus Feed with "I also noticed", comments and Helpful, Notifications.
 // Run: flutter run -d chrome -t lib/live_student_main.dart
 //      --dart-define-from-file=env.json
 import 'package:flutter/material.dart';
@@ -14,6 +16,7 @@ import 'features/auth/data/supabase_auth_repository.dart';
 import 'features/auth/presentation/auth_cubit.dart';
 import 'features/auth/presentation/auth_state.dart';
 import 'features/auth/presentation/login_page.dart';
+import 'features/live/live_backend.dart';
 import 'features/reports/data/supabase_reports_adapter.dart';
 import 'features/reports/presentation/reports_bloc.dart';
 import 'features/reports/presentation/reports_event.dart';
@@ -95,6 +98,7 @@ class _LiveStudentGate extends StatelessWidget {
       builder: (context, state) {
         if (state is AuthAuthenticated && state.role == 'student') {
           final reports = IncidentReportRepository();
+          final live = LiveBackend(reports: reports);
           final auth = Supabase.instance.client.auth;
           return BlocProvider<ReportsBloc>(
             create: (_) =>
@@ -110,6 +114,7 @@ class _LiveStudentGate extends StatelessWidget {
                 ),
               ),
               onSignOut: () => context.read<AuthCubit>().signOut(),
+              live: live,
             ),
           );
         }

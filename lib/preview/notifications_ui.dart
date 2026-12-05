@@ -65,10 +65,16 @@ class NotificationsV2Page extends StatefulWidget {
     super.key,
     this.notifications = sampleCampusNotifications,
     this.previewMode = true,
+    this.onMarkRead,
+    this.onMarkAllRead,
   });
 
   final List<CampusNotificationRecord> notifications;
   final bool previewMode;
+
+  /// Live mode: save read state (e.g. NotificationRepository.markRead).
+  final ValueChanged<String>? onMarkRead;
+  final VoidCallback? onMarkAllRead;
 
   @override
   State<NotificationsV2Page> createState() => _NotificationsV2PageState();
@@ -131,11 +137,14 @@ class _NotificationsV2PageState extends State<NotificationsV2Page> {
                     if (unread > 0)
                       TextButton(
                         key: const Key('notifications-mark-all-read'),
-                        onPressed: () => setState(() {
-                          _readInPreview.addAll(
-                            widget.notifications.map((item) => item.id),
-                          );
-                        }),
+                        onPressed: () {
+                          setState(() {
+                            _readInPreview.addAll(
+                              widget.notifications.map((item) => item.id),
+                            );
+                          });
+                          widget.onMarkAllRead?.call();
+                        },
                         child: const Text(
                           'Mark all read',
                           style: TextStyle(
@@ -188,6 +197,7 @@ class _NotificationsV2PageState extends State<NotificationsV2Page> {
   }
 
   void _openNotification(CampusNotificationRecord item) {
+    if (!_isRead(item)) widget.onMarkRead?.call(item.id);
     setState(() => _readInPreview.add(item.id));
     showModalBottomSheet<void>(
       context: context,

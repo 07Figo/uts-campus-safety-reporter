@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/models/incident_report.dart';
 import '../../data/models/report_status.dart';
+import '../../data/repositories/admin_moderation_repository.dart';
 import '../../data/repositories/incident_report_repository.dart';
 import '../../data/repositories/repository_exception.dart';
 import '../widgets/status_chip.dart';
@@ -25,6 +26,11 @@ class ReportListPage extends StatefulWidget {
 class _ReportListPageState extends State<ReportListPage> {
   late final IncidentReportRepository _repo =
       widget.repository ?? IncidentReportRepository();
+
+  /// Live Feed Management / Comments moderation. When a test injects its own
+  /// repository, these pages keep their preview data.
+  late final AdminModerationRepository? _moderation =
+      widget.repository == null ? AdminModerationRepository() : null;
   final _pageScroll = ScrollController();
   final _reportsKey = GlobalKey();
 
@@ -289,10 +295,12 @@ class _ReportListPageState extends State<ReportListPage> {
                 child: _showModeration
                     ? CommentsModerationPreviewPage(
                         onReturnToReports: _jumpToReports,
+                        repository: _moderation,
                       )
                     : _showFeed
                         ? CampusFeedManagementPreviewPage(
                             onReturnToReports: _jumpToReports,
+                            repository: _moderation,
                           )
                         : Center(
                   child: ConstrainedBox(

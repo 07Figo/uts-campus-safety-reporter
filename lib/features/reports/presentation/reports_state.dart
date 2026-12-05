@@ -27,7 +27,7 @@ final class ReportsLoaded extends ReportsState {
     final term = query.trim().toLowerCase();
     return records.where((record) {
       final matchesStatus = statusFilter == null || record.status == statusFilter;
-      final haystack = '${record.id} ${record.title} ${record.category} ${record.location}'.toLowerCase();
+      final haystack = '${record.id} ${record.displayId} ${record.title} ${record.category} ${record.location}'.toLowerCase();
       return matchesStatus && (term.isEmpty || haystack.contains(term));
     }).toList(growable: false);
   }

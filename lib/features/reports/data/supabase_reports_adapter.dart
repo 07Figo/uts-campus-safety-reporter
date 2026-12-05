@@ -33,6 +33,7 @@ class SupabaseReportsAdapter implements ReportsRepository {
         db.ReportStatus.resolved => ui.ReportStatus.resolved,
       },
       createdAt: report.createdAt,
+      reference: report.reportCode,
     );
   }
 }

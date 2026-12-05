@@ -1,5 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../../data/models/incident_report.dart';
+import '../../data/models/report_category.dart';
+import '../../data/repositories/admin_moderation_repository.dart';
+import '../../data/repositories/repository_exception.dart';
+
+String _feedDate(DateTime value) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final d = value.toLocal();
+  return '${d.day} ${months[d.month - 1]} ${d.year}';
+}
+
 /// A presentation-only moderation prototype.
 ///
 /// Records below are fictional. This screen never reads from, or writes to,
@@ -9,9 +20,14 @@ class CampusFeedManagementPreviewPage extends StatefulWidget {
   const CampusFeedManagementPreviewPage({
     super.key,
     required this.onReturnToReports,
+    this.repository,
   });
 
   final VoidCallback onReturnToReports;
+
+  /// Live mode: real reports and Feed decisions (Supabase, audit-logged).
+  /// Null keeps the fictional preview records.
+  final AdminModerationRepository? repository;
 
   @override
   State<CampusFeedManagementPreviewPage> createState() =>
@@ -38,9 +54,14 @@ class _SampleFeedItem {
     required this.submittedAt,
     required this.publication,
     this.requiresCarefulReview = false,
+    this.dbId,
   });
 
+  /// Shown Report ID (e.g. CSR-2026-0001 live, SAMPLE-101 in the preview).
   final String id;
+
+  /// Live only: database id used to save the decision.
+  final String? dbId;
   final String category;
   final String description;
   final String area;
@@ -58,6 +79,25 @@ class _SampleFeedItem {
     submittedAt: submittedAt,
     publication: value,
     requiresCarefulReview: requiresCarefulReview,
+    dbId: dbId,
+  );
+
+  /// Live report -> review card.
+  factory _SampleFeedItem.fromReport(IncidentReport r) => _SampleFeedItem(
+    id: r.displayId,
+    dbId: r.id,
+    category: r.category.label,
+    description: r.description,
+    area: r.locationLabel,
+    reportStatus: r.status.label,
+    submittedAt: _feedDate(r.createdAt),
+    publication: switch (r.feedStatus) {
+      FeedStatus.awaitingReview => _PublicationState.awaitingReview,
+      FeedStatus.published => _PublicationState.published,
+      FeedStatus.hidden => _PublicationState.hidden,
+    },
+    // Sensitive category: the review dialog asks for an extra privacy check.
+    requiresCarefulReview: r.category == ReportCategory.suspiciousActivity,
   );
 }
 
@@ -65,7 +105,11 @@ class _CampusFeedManagementPreviewPageState
     extends State<CampusFeedManagementPreviewPage> {
   final _search = TextEditingController();
   _PublicationState? _filter;
-  late final List<_SampleFeedItem> _items = [
+  bool get _live => widget.repository != null;
+  bool _loading = false;
+  String? _loadError;
+
+  late final List<_SampleFeedItem> _items = _live ? <_SampleFeedItem>[] : [
     const _SampleFeedItem(
       id: 'SAMPLE-101',
       category: 'Lighting',
@@ -109,6 +153,30 @@ class _CampusFeedManagementPreviewPageState
   void initState() {
     super.initState();
     _search.addListener(_refreshSearch);
+    if (_live) _loadLive();
+  }
+
+  Future<void> _loadLive() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final reports = await widget.repository!.fetchAllFeedReports();
+      if (!mounted) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(reports.map(_SampleFeedItem.fromReport));
+        _loading = false;
+      });
+    } on RepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.message;
+        _loading = false;
+      });
+    }
   }
 
   void _refreshSearch() => setState(() {});
@@ -141,6 +209,25 @@ class _CampusFeedManagementPreviewPageState
     if (!mounted || decision == null || item.publication == decision) return;
     final index = _items.indexWhere((record) => record.id == item.id);
     if (index == -1) return;
+    if (_live) {
+      final messenger = ScaffoldMessenger.of(context);
+      try {
+        final repo = widget.repository!;
+        await switch (decision) {
+          _PublicationState.published => repo.publish(item.dbId!),
+          _PublicationState.hidden => repo.hideFromFeed(item.dbId!),
+          _PublicationState.awaitingReview => repo.returnToReview(item.dbId!),
+        };
+        if (!mounted) return;
+        setState(() => _items[index] = item.withPublication(decision));
+        messenger.showSnackBar(
+          SnackBar(content: Text('${item.id}: ${decision.label}. Saved.')),
+        );
+      } on RepositoryException catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
     setState(() => _items[index] = item.withPublication(decision));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -232,7 +319,24 @@ class _CampusFeedManagementPreviewPageState
               ),
             ),
             const SizedBox(height: 16),
-            if (visible.isEmpty)
+            if (_live && _loading)
+              const Padding(
+                padding: EdgeInsets.all(38),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_live && _loadError != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    children: [
+                      Text(_loadError!),
+                      TextButton(onPressed: _loadLive, child: const Text('Retry')),
+                    ],
+                  ),
+                ),
+              )
+            else if (visible.isEmpty)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(38),

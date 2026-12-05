@@ -343,7 +343,10 @@ void main() {
   });
 
   testWidgets(
-    'private attachment uses a safe placeholder without signing or public URL',
+    // Updated by Member 4 (migration 0004): private photos are now resolved
+    // through short-lived signed URLs. A failed signing shows a safe message
+    // with Retry: never a public URL, never "No photo attached".
+    'private attachment is only resolved through a signed URL; failures stay safe',
     (tester) async {
       phone(tester);
       final repository = DetailsRepositoryFake(
@@ -351,10 +354,15 @@ void main() {
       );
       await tester.pumpWidget(page(repository));
       await tester.pumpAndSettle();
-      expect(find.text('Photo preview unavailable'), findsOneWidget);
+      await reveal(
+        tester,
+        'report-details',
+        find.text('Photos could not be loaded.'),
+      );
+      expect(find.text('Photos could not be loaded.'), findsOneWidget);
       expect(find.text('No photo attached'), findsNothing);
       expect(find.byType(Image), findsNothing);
-      expect(repository.photoUrlCalls, 0);
+      expect(repository.photoUrlCalls, 1);
       await tester.pumpWidget(const SizedBox());
     },
   );

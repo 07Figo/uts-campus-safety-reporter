@@ -25,9 +25,18 @@ class ReportRecord {
     required this.description,
     required this.status,
     required this.createdAt,
+    this.reference,
   });
 
+  /// Stable identifier used to open the report (database id in live mode).
   final String id;
+
+  /// Human-friendly Report ID shown to students, e.g. CSR-2026-0001.
+  /// Null for demo records, whose [id] already is the display code.
+  final String? reference;
+
+  String get displayId => reference ?? id;
+
   final String title;
   final String category;
   final String location;

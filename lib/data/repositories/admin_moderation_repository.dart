@@ -27,6 +27,10 @@ class AdminModerationRepository {
 
   // ---------------- Campus Feed Management ----------------
 
+  /// All reports with their Feed state (Feed Management list + counts).
+  Future<List<IncidentReport>> fetchAllFeedReports({int limit = 200}) =>
+      _reports.fetchReports(limit: limit);
+
   /// Reports in one review state (e.g. the "Awaiting review" queue).
   Future<List<IncidentReport>> fetchFeedQueue(FeedStatus status,
           {int limit = 50, int offset = 0}) =>

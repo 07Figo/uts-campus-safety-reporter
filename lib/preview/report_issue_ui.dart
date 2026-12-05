@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../data/models/report_category.dart';
+import '../data/repositories/repository_exception.dart';
+import '../features/live/device_location.dart';
+import '../features/live/live_backend.dart';
 import 'demo_report_photos.dart';
 import 'native_media_picker.dart';
 import 'preview_theme.dart';
@@ -11,7 +14,11 @@ import 'preview_theme.dart';
 /// calls are performed here. The sample location and review flow are clearly
 /// labelled as demonstrations; Member 3 owns the real feature integration.
 class ReportIssuePreviewPage extends StatefulWidget {
-  const ReportIssuePreviewPage({super.key});
+  const ReportIssuePreviewPage({super.key, this.live});
+
+  /// Live mode (real app): real camera/gallery, GPS, map pick and submission
+  /// to Supabase. Null keeps the original demo behaviour.
+  final LiveBackend? live;
 
   @override
   State<ReportIssuePreviewPage> createState() => _ReportIssuePreviewPageState();
@@ -33,6 +40,92 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
 
   static const _demoLatitude = 2.3150;
   static const _demoLongitude = 111.8300;
+
+  // ---- Live mode -------------------------------------------------------
+  bool get _live => widget.live != null;
+  bool get _realMedia =>
+      _live || const bool.fromEnvironment('REAL_MEDIA', defaultValue: false);
+  List<String> get _campusAreas =>
+      _live ? widget.live!.campusAreas : _demoCampusAreas;
+  GeoPoint? _point;
+  bool _pointFromMap = false;
+  bool _locating = false;
+
+  bool get _hasLocation => _live ? _point != null : _sampleLocationSelected;
+  String get _coordinatesText => _live
+      ? '${_point!.latitude.toStringAsFixed(5)}, ${_point!.longitude.toStringAsFixed(5)}'
+      : '$_demoLatitude, $_demoLongitude';
+
+  Future<void> _useGps() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    try {
+      final point = await widget.live!.locate();
+      if (!mounted) return;
+      setState(() {
+        _point = point;
+        _pointFromMap = false;
+      });
+      _showMessage('Current location captured.');
+    } on LocationUnavailable catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('Could not get your location. You can choose on the map.');
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  Future<void> _chooseOnMapLive() async {
+    final point = await widget.live!.pickOnMap(context, initial: _point);
+    if (!mounted || point == null) return;
+    setState(() {
+      _point = point;
+      _pointFromMap = true;
+    });
+    _showMessage('Location selected on the map.');
+  }
+
+  Future<void> _submitLive() async {
+    final navigator = Navigator.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+    );
+    try {
+      final saved = await widget.live!.submitReport(
+        LiveReportInput(
+          category: _category!,
+          description: _description.text,
+          campusArea: _campusArea!,
+          locationDetail: _specificLocation.text.trim(),
+          location: _point,
+          fromMap: _pointFromMap,
+          photos: List.of(_nativeMediaSelection.photos),
+          video: _nativeMediaSelection.video,
+        ),
+      );
+      navigator.pop(); // progress
+      // Replacing the form returns `true` to the caller, which refreshes
+      // Dashboard / My Reports.
+      navigator.pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => _ReportPreviewCompletePage(reportCode: saved.displayId),
+        ),
+        result: true,
+      );
+    } on RepositoryException catch (e) {
+      navigator.pop();
+      _showMessage(e.message);
+    } catch (_) {
+      navigator.pop();
+      _showMessage('Your report could not be submitted. Please try again.');
+    }
+  }
 
   @override
   void dispose() {
@@ -254,18 +347,8 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                       ),
                       Divider(color: AdaptivePalette.border, height: 22),
                       _ReviewLine(
-                        label:
-                            const bool.fromEnvironment(
-                              'REAL_MEDIA',
-                              defaultValue: false,
-                            )
-                            ? 'Media'
-                            : 'Photo',
-                        value:
-                            const bool.fromEnvironment(
-                              'REAL_MEDIA',
-                              defaultValue: false,
-                            )
+                        label: _realMedia ? 'Media' : 'Photo',
+                        value: _realMedia
                             ? _nativeMediaSelection.summary
                             : switch (_photos.length) {
                                 0 => 'No photo attached',
@@ -286,11 +369,11 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           value: specificLocation,
                         ),
                       ],
-                      if (_sampleLocationSelected) ...[
+                      if (_hasLocation) ...[
                         Divider(color: AdaptivePalette.border, height: 22),
-                        const _ReviewLine(
-                          label: 'Sample coordinates',
-                          value: '$_demoLatitude, $_demoLongitude',
+                        _ReviewLine(
+                          label: _live ? 'Coordinates' : 'Sample coordinates',
+                          value: _coordinatesText,
                         ),
                       ],
                     ],
@@ -319,7 +402,11 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                         onPressed: () {
                           Navigator.of(sheetContext).pop();
                           if (!mounted) return;
-                          _finishPreview();
+                          if (_live) {
+                            _submitLive();
+                          } else {
+                            _finishPreview();
+                          }
                         },
                         style: FilledButton.styleFrom(
                           backgroundColor: AdaptivePalette.heroNavy,
@@ -329,7 +416,7 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                             borderRadius: BorderRadius.circular(15),
                           ),
                         ),
-                        child: const Text('Finish preview'),
+                        child: Text(_live ? 'Submit report' : 'Finish preview'),
                       ),
                     ),
                   ],
@@ -365,11 +452,12 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-        actions: const [
-          Padding(
-            padding: EdgeInsets.only(right: 19),
-            child: Center(child: _DemoBadge()),
-          ),
+        actions: [
+          if (!_live)
+            const Padding(
+              padding: EdgeInsets.only(right: 19),
+              child: Center(child: _DemoBadge()),
+            ),
         ],
       ),
       body: Align(
@@ -469,11 +557,11 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                if (const bool.fromEnvironment(
-                  'REAL_MEDIA',
-                  defaultValue: false,
-                ))
-                  NativeMediaPickerCard(selection: _nativeMediaSelection)
+                if (_realMedia)
+                  NativeMediaPickerCard(
+                    selection: _nativeMediaSelection,
+                    uploadsOnSubmit: _live,
+                  )
                 else
                   _FormCard(
                     heading: 'Photo',
@@ -603,7 +691,7 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           border: OutlineInputBorder(),
                         ),
                         items: [
-                          for (final area in _demoCampusAreas)
+                          for (final area in _campusAreas)
                             DropdownMenuItem(value: area, child: Text(area)),
                         ],
                         onChanged: (value) => _campusArea = value,
@@ -628,11 +716,21 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           Expanded(
                             child: OutlinedButton.icon(
                               key: const Key('use-gps-preview'),
-                              onPressed: _selectDemoLocation,
-                              icon: const Icon(
-                                Icons.my_location_rounded,
-                                size: 17,
-                              ),
+                              onPressed: _live
+                                  ? (_locating ? null : _useGps)
+                                  : _selectDemoLocation,
+                              icon: _locating
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.my_location_rounded,
+                                      size: 17,
+                                    ),
                               label: const Text('Use GPS'),
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size.fromHeight(46),
@@ -646,7 +744,8 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           Expanded(
                             child: OutlinedButton.icon(
                               key: const Key('choose-map-preview'),
-                              onPressed: _chooseOnMapPreview,
+                              onPressed:
+                                  _live ? _chooseOnMapLive : _chooseOnMapPreview,
                               icon: const Icon(Icons.map_outlined, size: 17),
                               label: const Text('Choose on map'),
                               style: OutlinedButton.styleFrom(
@@ -659,10 +758,14 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           ),
                         ],
                       ),
-                      if (_sampleLocationSelected) ...[
+                      if (_hasLocation) ...[
                         const SizedBox(height: 10),
                         Text(
-                          'Sample location selected',
+                          _live
+                              ? (_pointFromMap
+                                  ? 'Location selected on map'
+                                  : 'GPS location captured')
+                              : 'Sample location selected',
                           key: const Key('report-location-panel'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -672,7 +775,9 @@ class _ReportIssuePreviewPageState extends State<ReportIssuePreviewPage> {
                           ),
                         ),
                         Text(
-                          'Sample coordinates: $_demoLatitude, $_demoLongitude',
+                          _live
+                              ? 'Coordinates: $_coordinatesText'
+                              : 'Sample coordinates: $_demoLatitude, $_demoLongitude',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: AdaptivePalette.muted,
@@ -826,22 +931,26 @@ class _DemoBadge extends StatelessWidget {
 }
 
 class _ReportPreviewCompletePage extends StatelessWidget {
-  const _ReportPreviewCompletePage();
+  const _ReportPreviewCompletePage({this.reportCode});
+
+  /// Live mode: the saved report's ID (e.g. CSR-2026-0004). Null in the demo.
+  final String? reportCode;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: AdaptivePalette.background,
     appBar: AppBar(
       automaticallyImplyLeading: false,
-      title: const Text(
-        'Preview complete',
-        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      title: Text(
+        reportCode == null ? 'Preview complete' : 'Report submitted',
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
       ),
-      actions: const [
-        Padding(
-          padding: EdgeInsets.only(right: 19),
-          child: Center(child: _DemoBadge()),
-        ),
+      actions: [
+        if (reportCode == null)
+          const Padding(
+            padding: EdgeInsets.only(right: 19),
+            child: Center(child: _DemoBadge()),
+          ),
       ],
     ),
     body: SafeArea(
@@ -868,7 +977,7 @@ class _ReportPreviewCompletePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 22),
                 Text(
-                  'UI preview complete',
+                  reportCode == null ? 'UI preview complete' : 'Report submitted',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 25,
@@ -877,9 +986,11 @@ class _ReportPreviewCompletePage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const _InfoNotice(
+                _InfoNotice(
                   icon: Icons.info_outline_rounded,
-                  message: 'No report was submitted.',
+                  message: reportCode == null
+                      ? 'No report was submitted.'
+                      : 'Your Report ID is $reportCode. You can follow its status in My Reports.',
                 ),
                 const SizedBox(height: 24),
                 SizedBox(

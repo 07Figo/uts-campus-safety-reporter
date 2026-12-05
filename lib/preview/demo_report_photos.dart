@@ -3,10 +3,18 @@ import 'package:flutter/material.dart';
 import 'preview_theme.dart';
 
 class DemoReportPhoto {
-  const DemoReportPhoto(this.asset, this.label);
+  const DemoReportPhoto(this.asset, this.label) : isNetwork = false;
 
+  /// A real report photo from Supabase Storage. [url] is a short-lived signed
+  /// URL; the same thumbnail strip and full-screen viewer are reused.
+  const DemoReportPhoto.network(String url, this.label)
+      : asset = url,
+        isNetwork = true;
+
+  /// Asset path for demo photos, or the signed URL for real photos.
   final String asset;
   final String label;
+  final bool isNetwork;
 
   static const samples = [
     DemoReportPhoto('assets/demo/corridor-light.jpg', 'Corridor'),
@@ -14,8 +22,15 @@ class DemoReportPhoto {
     DemoReportPhoto('assets/demo/corridor-fixture.jpg', 'Ceiling lights crop'),
   ];
 
-  Image image({BoxFit fit = BoxFit.cover}) =>
-      Image.asset(asset, fit: fit, semanticLabel: 'Demo photo: $label');
+  Image image({BoxFit fit = BoxFit.cover}) => isNetwork
+      ? Image.network(
+          asset,
+          fit: fit,
+          semanticLabel: 'Report photo: $label',
+          errorBuilder: (context, error, stackTrace) =>
+              const Center(child: Icon(Icons.broken_image_outlined)),
+        )
+      : Image.asset(asset, fit: fit, semanticLabel: 'Demo photo: $label');
 }
 
 class DemoPhotoStrip extends StatelessWidget {

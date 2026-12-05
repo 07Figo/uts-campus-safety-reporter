@@ -1,5 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../../data/models/report_category.dart';
+import '../../data/models/report_comment.dart';
+import '../../data/repositories/admin_moderation_repository.dart';
+import '../../data/repositories/repository_exception.dart';
+
+String _commentStamp(DateTime value) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final d = value.toLocal();
+  final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  final m = d.minute.toString().padLeft(2, '0');
+  return '${d.day} ${months[d.month - 1]} ${d.year} · $h:$m ${d.hour < 12 ? 'AM' : 'PM'}';
+}
+
 /// Presentation-only staff moderation workflow. All records are fictional and
 /// changes stay in memory. This page never calls Supabase or any repository.
 /// Member 4 must approve publication, identity, audit and RLS contracts before
@@ -8,9 +21,14 @@ class CommentsModerationPreviewPage extends StatefulWidget {
   const CommentsModerationPreviewPage({
     super.key,
     this.onReturnToReports,
+    this.repository,
   });
 
   final VoidCallback? onReturnToReports;
+
+  /// Live mode: real comments, moderation and staff replies (Supabase,
+  /// audit-logged). Null keeps the fictional preview records.
+  final AdminModerationRepository? repository;
 
   @override
   State<CommentsModerationPreviewPage> createState() =>
@@ -40,7 +58,11 @@ class _ModerationComment {
     this.isStaff = false,
     this.replyTo,
     this.parentCommentId,
+    this.dbReportId,
   });
+
+  /// Live only: database id of the report (needed for staff replies).
+  final String? dbReportId;
 
   final String id;
   final String reportId;
@@ -68,7 +90,38 @@ class _ModerationComment {
         isStaff: isStaff,
         replyTo: replyTo,
         parentCommentId: parentCommentId,
+        dbReportId: dbReportId,
       );
+}
+
+/// Live comments -> moderation rows. Replies show the parent's author.
+List<_ModerationComment> _fromLive(List<ModerationComment> rows) {
+  String authorOf(ModerationComment c) =>
+      c.isStaff ? 'Campus Safety Team' : (c.authorEmail ?? 'Student');
+  final authors = {for (final c in rows) c.id: authorOf(c)};
+  // Oldest first so replies follow their parent comment.
+  final sorted = [...rows]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  return [
+    for (final c in sorted)
+      _ModerationComment(
+        id: c.id,
+        reportId: c.reportCode,
+        dbReportId: c.reportId,
+        category: ReportCategory.fromDb(c.category).label,
+        author: authorOf(c),
+        message: c.body,
+        time: _commentStamp(c.createdAt),
+        status: switch (c.status) {
+          CommentStatus.needsReview => _ModerationStatus.needsReview,
+          CommentStatus.visible => _ModerationStatus.visible,
+          CommentStatus.hidden => _ModerationStatus.hidden,
+        },
+        helpful: c.helpfulCount,
+        isStaff: c.isStaff,
+        replyTo: c.parentId == null ? null : (authors[c.parentId] ?? c.replyTo),
+        parentCommentId: c.parentId,
+      ),
+  ];
 }
 
 class _CommentsModerationPreviewPageState
@@ -80,7 +133,11 @@ class _CommentsModerationPreviewPageState
   // These comments refer to SAMPLE-103, the published example in Campus Feed.
   // They are deliberately local: neither this page nor the Student Feed writes
   // to shared Supabase tables.
-  final List<_ModerationComment> _comments = [
+  bool get _live => widget.repository != null;
+  bool _loading = false;
+  String? _loadError;
+
+  late final List<_ModerationComment> _comments = _live ? <_ModerationComment>[] : [
     const _ModerationComment(
       id: 'COMMENT-101',
       reportId: 'SAMPLE-103',
@@ -128,6 +185,35 @@ class _CommentsModerationPreviewPageState
   void initState() {
     super.initState();
     _search.addListener(_onSearchChanged);
+    if (_live) _loadLive();
+  }
+
+  Future<void> _loadLive() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final rows = await widget.repository!.fetchComments(limit: 200);
+      if (!mounted) return;
+      setState(() {
+        _comments
+          ..clear()
+          ..addAll(_fromLive(rows));
+        _loading = false;
+      });
+    } on RepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.message;
+        _loading = false;
+      });
+    }
+  }
+
+  void _showSaved(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _onSearchChanged() => setState(() {});
@@ -216,6 +302,24 @@ class _CommentsModerationPreviewPageState
     if (!mounted || confirmed != true) return;
     final index = _comments.indexWhere((entry) => entry.id == comment.id);
     if (index < 0) return;
+    if (_live) {
+      try {
+        await widget.repository!.setCommentStatus(
+          comment.id,
+          switch (next) {
+            _ModerationStatus.needsReview => CommentStatus.needsReview,
+            _ModerationStatus.visible => CommentStatus.visible,
+            _ModerationStatus.hidden => CommentStatus.hidden,
+          },
+        );
+        if (!mounted) return;
+        setState(() => _comments[index] = _comments[index].withStatus(next));
+        _showSaved('$action: saved.');
+      } on RepositoryException catch (e) {
+        _showSaved(e.message);
+      }
+      return;
+    }
     setState(() => _comments[index] = _comments[index].withStatus(next));
     _showLocalNotice();
   }
@@ -301,6 +405,23 @@ class _CommentsModerationPreviewPageState
     // Recheck the actual record, not a possibly stale tap-time status.
     final index = _comments.indexWhere((entry) => entry.id == comment.id);
     if (index < 0 || _comments[index].status != _ModerationStatus.visible) return;
+    if (_live) {
+      try {
+        await widget.repository!.replyAsStaff(
+          reportId: comment.dbReportId!,
+          parentCommentId: comment.id,
+          text: text,
+        );
+        if (!mounted) return;
+        _search.clear();
+        setState(() => _filter = null);
+        await _loadLive();
+        _showSaved('Reply posted as Campus Safety Team.');
+      } on RepositoryException catch (e) {
+        _showSaved(e.message);
+      }
+      return;
+    }
     _search.clear();
     setState(() {
       _filter = null;
@@ -424,7 +545,24 @@ class _CommentsModerationPreviewPageState
               ),
             ),
             const SizedBox(height: 16),
-            if (visible.isEmpty)
+            if (_live && _loading)
+              const Padding(
+                padding: EdgeInsets.all(38),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_live && _loadError != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    children: [
+                      Text(_loadError!),
+                      TextButton(onPressed: _loadLive, child: const Text('Retry')),
+                    ],
+                  ),
+                ),
+              )
+            else if (visible.isEmpty)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(38),

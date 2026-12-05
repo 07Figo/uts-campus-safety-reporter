@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/models/incident_report.dart';
+import '../../data/models/report_attachment.dart';
 import '../../data/models/report_status.dart';
 import '../../data/repositories/incident_report_repository.dart';
 import '../../data/repositories/repository_exception.dart';
@@ -28,6 +29,9 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
   IncidentReport? _report;
   String? _photoUrl;
   String? _photoError;
+
+  /// All photos/videos of the report (signed URLs), from report_attachments.
+  List<ReportMediaItem> _media = const [];
   String? _error;
   bool _loading = true;
   bool _saving = false;
@@ -50,7 +54,24 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
       final report = await _repo.fetchReport(widget.reportId);
       String? photoUrl;
       String? photoError;
-      if (report.photoPath != null) {
+      final media = <ReportMediaItem>[];
+      try {
+        for (final a in await _repo.fetchAttachments(report.id)) {
+          final url = await _repo.attachmentUrl(a);
+          media.add(a.kind == AttachmentKind.photo
+              ? ReportMediaItem.signedPhoto(
+                  id: a.id, label: 'Photo ${a.position + 1}', source: url)
+              : ReportMediaItem.signedVideo(
+                  id: a.id, label: 'Video', source: url));
+        }
+      } on RepositoryException catch (error) {
+        photoError = error.message;
+      } catch (_) {
+        // Attachments unavailable: the report itself still loads and falls
+        // back to photo_path below.
+      }
+      // Older reports (before multi-media) only have photo_path.
+      if (media.isEmpty && report.photoPath != null) {
         try {
           photoUrl = await _repo.photoUrl(report.photoPath);
         } on RepositoryException catch (error) {
@@ -63,6 +84,7 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
         _selected = report.status;
         _photoUrl = photoUrl;
         _photoError = photoError;
+        _media = media;
         _loading = false;
       });
     } on RepositoryException catch (error) {
@@ -166,7 +188,7 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
     final report = _report!;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final hasMedia = report.photoPath != null;
+        final hasMedia = _media.isNotEmpty || report.photoPath != null;
         final wide = hasMedia && constraints.maxWidth >= 920;
         final details = _ReportInfoCard(
           report: report,
@@ -175,7 +197,11 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
           onSelected: (value) => setState(() => _selected = value),
           onSave: _selected == report.status ? null : _saveStatus,
         );
-        final media = _MediaPreview(url: _photoUrl, error: _photoError);
+        final media = _MediaPreview(
+          items: _media,
+          url: _photoUrl,
+          error: _photoError,
+        );
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 52),
           child: Center(
@@ -224,24 +250,27 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
 }
 
 class _MediaPreview extends StatelessWidget {
-  const _MediaPreview({required this.url, required this.error});
+  const _MediaPreview({this.items = const [], required this.url, required this.error});
+  final List<ReportMediaItem> items;
   final String? url;
   final String? error;
 
   @override
   Widget build(BuildContext context) {
-    // Only the existing, authorised, short-lived signed photo is displayed.
-    // Multi-attachment data will require the approved Member 4 API contract.
+    // All authorised, short-lived signed photos/videos (migration 0004).
+    // Older reports fall back to their single photo_path.
     return ReportMediaGallery(
-      items: url == null
-          ? const <ReportMediaItem>[]
-          : [
-              ReportMediaItem.signedPhoto(
-                id: 'existing-report-photo',
-                label: 'Attached photo',
-                source: url!,
-              ),
-            ],
+      items: items.isNotEmpty
+          ? items
+          : url == null
+              ? const <ReportMediaItem>[]
+              : [
+                  ReportMediaItem.signedPhoto(
+                    id: 'existing-report-photo',
+                    label: 'Attached photo',
+                    source: url!,
+                  ),
+                ],
       emptyMessage: error ?? 'Photo unavailable',
     );
   }

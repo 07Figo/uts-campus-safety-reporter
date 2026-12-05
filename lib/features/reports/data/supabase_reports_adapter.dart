@@ -21,9 +21,11 @@ class SupabaseReportsAdapter implements ReportsRepository {
       id: report.id,
       title: report.category.label,
       category: report.category.label,
-      location:
-          '${report.latitude.toStringAsFixed(5)}, '
-          '${report.longitude.toStringAsFixed(5)}',
+      // Coordinates are optional since migration 0004 (text-only location).
+      location: report.hasCoordinates
+          ? '${report.latitude!.toStringAsFixed(5)}, '
+              '${report.longitude!.toStringAsFixed(5)}'
+          : report.locationLabel,
       description: report.description,
       status: switch (report.status) {
         db.ReportStatus.pending => ui.ReportStatus.pending,

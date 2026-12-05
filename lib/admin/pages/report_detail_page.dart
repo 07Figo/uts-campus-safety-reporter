@@ -270,6 +270,12 @@ class _ReportInfoCard extends StatelessWidget {
   Future<void> _openMap(BuildContext context) async {
     final lat = report.latitude;
     final lon = report.longitude;
+    // Coordinates are optional since migration 0004 (text-only location).
+    if (lat == null || lon == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No GPS location for this report.')));
+      return;
+    }
     final url = Uri.parse(
       'https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=18/$lat/$lon',
     );
@@ -291,8 +297,9 @@ class _ReportInfoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final coords =
-        '${report.latitude.toStringAsFixed(6)}, ${report.longitude.toStringAsFixed(6)}';
+    final coords = report.hasCoordinates
+        ? '${report.latitude!.toStringAsFixed(6)}, ${report.longitude!.toStringAsFixed(6)}'
+        : report.locationLabel; // text-only location (migration 0004)
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(25),

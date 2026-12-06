@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../features/reports/domain/report_record.dart';
 import '../features/reports/data/supabase_reports_adapter.dart';
@@ -29,18 +30,8 @@ IconData _iconForReport(ReportRecord report) => switch (report.title) {
 
 String _formatReportDate(DateTime date) {
   const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
   ];
   return '${date.day} ${months[date.month - 1]} ${date.year}';
 }
@@ -109,6 +100,19 @@ class _PreviewShellState extends State<_PreviewShell> {
 
   @override
   Widget build(BuildContext context) {
+    // 安全获取用户数据的逻辑（修复测试环境的报错）
+    String displayName = 'Student account'; // 保持小写
+    String displayEmail = 'No email linked';
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        displayName = user.userMetadata?['full_name'] as String? ?? 'Student account'; // 保持小写
+        displayEmail = user.email ?? 'No email linked';
+      }
+    } catch (_) {
+      // Catch error if Supabase is not initialized in tests
+    }
+
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
@@ -146,7 +150,11 @@ class _PreviewShellState extends State<_PreviewShell> {
                   ),
                 ),
               ),
-              ProfileV2Page(onSignOut: widget.onSignOut),
+              ProfileV2Page(
+                userName: displayName,
+                userEmail: displayEmail,
+                onSignOut: widget.onSignOut,
+              ),
             ],
           ),
         ),
@@ -707,7 +715,6 @@ class _MyReportsScreenState extends State<_MyReportsScreen> {
                 key: const Key('reload-reports'),
                 tooltip: 'Reload reports',
                 onPressed: () {
-                  // Reload clears BLoC filters and the visible search input together.
                   _controller.clear();
                   context.read<ReportsBloc>().add(const ReportsRequested());
                 },

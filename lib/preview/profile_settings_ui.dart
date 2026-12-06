@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart'; // 引入 Supabase
 
 import 'preview_theme.dart';
 import 'app_appearance.dart';
 
-/// Presentation-only Profile. User details arrive via the real auth integration.
-/// Does not create, edit, or authenticate an account.
+/// Presentation-only Profile. User details are passed in from the real auth integration.
 class ProfileV2Page extends StatelessWidget {
-  const ProfileV2Page({super.key, this.onSignOut});
+  const ProfileV2Page({
+    super.key,
+    this.onSignOut,
+    this.userName = 'Student account', // 保持小写 account 以匹配测试
+    this.userEmail = 'No email linked',
+  });
 
   final VoidCallback? onSignOut;
+  final String userName;
+  final String userEmail;
 
   @override
   Widget build(BuildContext context) {
-    // 获取当前登录的真实用户
-    final user = Supabase.instance.client.auth.currentUser;
-    final displayName = user?.userMetadata?['full_name'] as String? ?? 'Student Account';
-    final userEmail = user?.email ?? 'No email linked';
-
     return SafeArea(
       child: ListView(
         key: const Key('profile-v2-list'),
@@ -53,24 +53,24 @@ class ProfileV2Page extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        displayName, // 使用真实的姓名
+                        userName,
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
                           color: AdaptivePalette.ink,
                         ),
                       ),
-                      SizedBox(height: 6),
+                      const SizedBox(height: 6),
                       Text(
-                        userEmail, // 使用真实的邮箱
+                        userEmail,
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.5,
                           color: AdaptivePalette.muted,
                         ),
                       ),
-                      SizedBox(height: 10),
-                      _RoleTag(),
+                      const SizedBox(height: 10),
+                      const _RoleTag(),
                     ],
                   ),
                 ),
@@ -124,13 +124,20 @@ class ProfileV2Page extends StatelessWidget {
               ),
             ),
           ),
+          if (onSignOut == null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Sign out becomes available when authentication is connected.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: AdaptivePalette.muted),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// Appearance and notification settings for the student preview.
 class SettingsV2Page extends StatefulWidget {
   const SettingsV2Page({super.key});
 

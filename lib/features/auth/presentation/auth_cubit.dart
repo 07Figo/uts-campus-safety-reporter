@@ -5,21 +5,15 @@ import 'auth_state.dart';
 class AuthCubit extends Cubit<AuthState> {
   final AuthRepository repository;
   
-  AuthCubit(this.repository) : super(const AuthLoading()) {
-    _checkSession(); 
-  }
+  AuthCubit(this.repository) : super(const AuthUnauthenticated());
 
-  Future<void> _checkSession() async {
+  Future<void> checkSession() async {
     try {
       final role = await repository.getCurrentRole();
       if (role != null) {
         emit(AuthAuthenticated(role: role));
-      } else {
-        emit(const AuthUnauthenticated());
       }
-    } catch (e) {
-      emit(const AuthUnauthenticated());
-    }
+    } catch (_) {}
   }
 
   Future<void> signUp(String email, String password) async {
@@ -43,10 +37,10 @@ class AuthCubit extends Cubit<AuthState> {
   }
 
   Future<void> signOut() async {
-    emit(const AuthLoading());
+    // 立刻置为未登录，然后后台清理
+    emit(const AuthUnauthenticated()); 
     try {
       await repository.signOut();
     } catch (_) {}
-    emit(const AuthUnauthenticated()); 
   }
 }

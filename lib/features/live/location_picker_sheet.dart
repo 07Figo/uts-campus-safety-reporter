@@ -6,7 +6,7 @@ import '../../preview/preview_theme.dart';
 import 'device_location.dart';
 
 /// Default map centre when no location is known yet (UTS campus, Sibu).
-const GeoPoint kCampusCentre = (latitude: 2.3150, longitude: 111.8300);
+const GeoPoint kCampusCentre = (latitude: 2.3411, longitude: 111.8436);
 
 /// "Choose on map": a bottom sheet in the same style as the demo sheet, with a
 /// map the student taps to drop a pin. Returns null if cancelled.

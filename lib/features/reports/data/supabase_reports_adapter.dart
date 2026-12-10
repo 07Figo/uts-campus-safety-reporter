@@ -17,15 +17,17 @@ class SupabaseReportsAdapter implements ReportsRepository {
   }
 
   static ui.ReportRecord toRecord(IncidentReport report) {
+    final hasCoords = report.latitude != null && report.longitude != null;
+    final locationText = hasCoords
+        ? '${report.latitude!.toStringAsFixed(5)}, '
+        '${report.longitude!.toStringAsFixed(5)}'
+        : (report.campusArea ?? 'Campus');
+
     return ui.ReportRecord(
       id: report.id,
       title: report.category.label,
       category: report.category.label,
-      // Coordinates are optional since migration 0004 (text-only location).
-      location: report.hasCoordinates
-          ? '${report.latitude!.toStringAsFixed(5)}, '
-              '${report.longitude!.toStringAsFixed(5)}'
-          : report.locationLabel,
+      location: locationText,
       description: report.description,
       status: switch (report.status) {
         db.ReportStatus.pending => ui.ReportStatus.pending,
@@ -33,7 +35,6 @@ class SupabaseReportsAdapter implements ReportsRepository {
         db.ReportStatus.resolved => ui.ReportStatus.resolved,
       },
       createdAt: report.createdAt,
-      reference: report.reportCode,
     );
   }
 }

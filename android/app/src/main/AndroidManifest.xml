@@ -3,8 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- "Use GPS" on the Report an Issue form (geolocator). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <application
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
         android:label="team_repo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

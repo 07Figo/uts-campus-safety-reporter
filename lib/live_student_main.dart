@@ -7,7 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
-
+import 'features/live/live_backend.dart';
 import 'core/supabase_config.dart';
 import 'data/models/user_role.dart';
 import 'data/repositories/incident_report_repository.dart';
@@ -16,7 +16,6 @@ import 'features/auth/data/supabase_auth_repository.dart';
 import 'features/auth/presentation/auth_cubit.dart';
 import 'features/auth/presentation/auth_state.dart';
 import 'features/auth/presentation/login_page.dart';
-import 'features/live/live_backend.dart';
 import 'features/reports/data/supabase_reports_adapter.dart';
 import 'features/reports/presentation/reports_bloc.dart';
 import 'features/reports/presentation/reports_event.dart';
@@ -32,7 +31,7 @@ Future<void> main() async {
   if (!SupabaseConfig.isConfigured ||
       SupabaseConfig.url.contains('YOUR-') ||
       SupabaseConfig.publishableKey.contains('xxx_or_legacy') ||
-      SupabaseConfig.publishableKey.contains('your-real-public-key')) {
+      SupabaseConfig.publishableKey.contains('your-real-public-key'))  {
     runApp(
       const _StartupMessage(
         'Supabase is not configured.\n\nFill your local env.json with the '
@@ -98,13 +97,13 @@ class _LiveStudentGate extends StatelessWidget {
       builder: (context, state) {
         if (state is AuthAuthenticated && state.role == 'student') {
           final reports = IncidentReportRepository();
-          final live = LiveBackend(reports: reports);
           final auth = Supabase.instance.client.auth;
           return BlocProvider<ReportsBloc>(
             create: (_) =>
                 ReportsBloc(SupabaseReportsAdapter(reports))
                   ..add(const ReportsRequested()),
             child: CampusSafetyIntegratedPreviewApp(
+              liveBackend: LiveBackend(reports: reports),
               reportDetailsBuilder: (reportId) => LiveStudentReportDetailsPage(
                 reportId: reportId,
                 repository: reports,
@@ -114,7 +113,6 @@ class _LiveStudentGate extends StatelessWidget {
                 ),
               ),
               onSignOut: () => context.read<AuthCubit>().signOut(),
-              live: live,
             ),
           );
         }

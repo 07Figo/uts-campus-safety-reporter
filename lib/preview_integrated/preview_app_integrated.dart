@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-
-import '../features/live/live_backend.dart';
-import '../features/live/live_notifications_page.dart';
+import 'package:video_player/video_player.dart';
 import '../features/live/live_report_attachments.dart';
+import '../features/live/live_backend.dart';
 import '../features/reports/domain/report_record.dart';
 import '../features/reports/data/supabase_reports_adapter.dart';
 import '../features/reports/presentation/report_details_loader.dart';
@@ -55,14 +54,12 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
     super.key,
     this.onSignOut,
     this.reportDetailsBuilder,
-    this.live,
+    this.liveBackend,
   });
 
   final VoidCallback? onSignOut;
   final Widget Function(String reportId)? reportDetailsBuilder;
-
-  /// Real Supabase backend (live entry point). Null keeps the demo behaviour.
-  final LiveBackend? live;
+  final LiveBackend? liveBackend;
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +74,7 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
         home: _PreviewShell(
           onSignOut: onSignOut,
           reportDetailsBuilder: reportDetailsBuilder,
-          live: live,
+          liveBackend: liveBackend,
         ),
       ),
     );
@@ -85,11 +82,15 @@ class CampusSafetyIntegratedPreviewApp extends StatelessWidget {
 }
 
 class _PreviewShell extends StatefulWidget {
-  const _PreviewShell({this.onSignOut, this.reportDetailsBuilder, this.live});
+  const _PreviewShell({
+    this.onSignOut,
+    this.reportDetailsBuilder,
+    this.liveBackend,
+  });
 
   final VoidCallback? onSignOut;
   final Widget Function(String reportId)? reportDetailsBuilder;
-  final LiveBackend? live;
+  final LiveBackend? liveBackend;
 
   @override
   State<_PreviewShell> createState() => _PreviewShellState();
@@ -102,7 +103,7 @@ class _PreviewShellState extends State<_PreviewShell> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
-            widget.reportDetailsBuilder?.call(report.id) ??
+        widget.reportDetailsBuilder?.call(report.id) ??
             _ReportDetailsScreen(report: report),
       ),
     );
@@ -127,42 +128,31 @@ class _PreviewShellState extends State<_PreviewShell> {
             children: [
               _HomeScreen(
                 onReportIssue: () async {
-                  final bloc = context.read<ReportsBloc>();
                   final submitted = await Navigator.of(context).push<bool>(
                     MaterialPageRoute<bool>(
-                      builder: (_) => ReportIssuePreviewPage(live: widget.live),
+                      builder: (_) => ReportIssuePreviewPage(
+                        liveBackend: widget.liveBackend,
+                      ),
                     ),
                   );
-                  // A real submission adds a report: refresh Dashboard/My Reports.
-                  if (submitted == true) bloc.add(const ReportsRequested());
+                  if (submitted == true && context.mounted) {
+                    context.read<ReportsBloc>().add(const ReportsRequested());
+                  }
                 },
                 onViewAll: () => setState(() => _selectedIndex = 1),
                 onOpenReport: _openDetails,
                 onNotifications: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => widget.live == null
-                          ? const NotificationsV2Page()
-                          : LiveNotificationsPage(
-                              repository: widget.live!.notifications,
-                            ),
+                      builder: (_) => const NotificationsV2Page(),
                     ),
                   );
                 },
               ),
               _MyReportsScreen(onOpenReport: _openDetails),
               CampusFeedPreviewPage(
-                live: widget.live,
-                // Live Feed: your own report opens the full live Details.
-                onOpenOwnLiveReport: (reportId) => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        widget.reportDetailsBuilder?.call(reportId) ??
-                        const SizedBox.shrink(),
-                  ),
-                ),
-                onOpenReport: (report) {
-                  final record = ReportRecord(
+                onOpenReport: (report) => _openDemoDetails(
+                  ReportRecord(
                     id: report.id,
                     title: report.title,
                     category: report.category,
@@ -170,28 +160,8 @@ class _PreviewShellState extends State<_PreviewShell> {
                     description: report.description,
                     status: ReportStatus.values.byName(report.status.name),
                     createdAt: report.createdAt,
-                  );
-                  // Live Feed: other students' reports show the anonymised
-                  // summary only (no photos, GPS or reporter).
-                  if (widget.live != null) {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => _ReportDetailsScreen(
-                          report: record,
-                          attachedPhotos: Text(
-                            'Photos are only visible to the reporter and campus staff.',
-                            style: TextStyle(
-                              color: AdaptivePalette.muted,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  } else {
-                    _openDemoDetails(record);
-                  }
-                },
+                  ),
+                ),
               ),
               ProfileV2Page(onSignOut: widget.onSignOut),
             ],
@@ -420,7 +390,7 @@ class _HomeScreen extends StatelessWidget {
             )
           else
             ...recent.map(
-              (report) => Padding(
+                  (report) => Padding(
                 padding: const EdgeInsets.only(bottom: 11),
                 child: _ReportCard(
                   report: report,
@@ -682,15 +652,15 @@ class _MyReportsScreenState extends State<_MyReportsScreen> {
               suffixIcon: _controller.text.isEmpty
                   ? null
                   : IconButton(
-                      tooltip: 'Clear search',
-                      onPressed: () {
-                        _controller.clear();
-                        context.read<ReportsBloc>().add(
-                          const ReportsSearchChanged(''),
-                        );
-                      },
-                      icon: const Icon(Icons.clear_rounded, size: 20),
-                    ),
+                tooltip: 'Clear search',
+                onPressed: () {
+                  _controller.clear();
+                  context.read<ReportsBloc>().add(
+                    const ReportsSearchChanged(''),
+                  );
+                },
+                icon: const Icon(Icons.clear_rounded, size: 20),
+              ),
             ),
           ),
           const SizedBox(height: 15),
@@ -790,7 +760,7 @@ class _MyReportsScreenState extends State<_MyReportsScreen> {
             const _EmptyResults()
           else
             ...filtered.map(
-              (report) => Padding(
+                  (report) => Padding(
                 padding: const EdgeInsets.only(bottom: 11),
                 child: _ReportCard(
                   report: report,
@@ -1023,16 +993,16 @@ class _StatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final (background, foreground) = switch (status) {
       ReportStatus.pending => (
-        AdaptivePalette.pendingBg,
-        AdaptivePalette.pending,
+      AdaptivePalette.pendingBg,
+      AdaptivePalette.pending,
       ),
       ReportStatus.inProgress => (
-        AdaptivePalette.progressBg,
-        AdaptivePalette.progress,
+      AdaptivePalette.progressBg,
+      AdaptivePalette.progress,
       ),
       ReportStatus.resolved => (
-        AdaptivePalette.resolvedBg,
-        AdaptivePalette.resolved,
+      AdaptivePalette.resolvedBg,
+      AdaptivePalette.resolved,
       ),
     };
     return Container(
@@ -1132,8 +1102,6 @@ class _LiveStudentReportDetailsPageState
       if (state.status == ReportDetailsStatus.loaded && report != null) {
         return _ReportDetailsScreen(
           report: SupabaseReportsAdapter.toRecord(report),
-          // Real photos/video from private Storage (signed URLs), shown with
-          // the same photo strip and full-screen viewer as the demo.
           attachedPhotos: LiveReportAttachments(
             report: report,
             repository: widget.repository,
@@ -1143,17 +1111,17 @@ class _LiveStudentReportDetailsPageState
       }
       final (title, description) = switch (state.status) {
         ReportDetailsStatus.loading => (
-          'Loading report',
-          'Fetching the latest details…',
+        'Loading report',
+        'Fetching the latest details…',
         ),
         ReportDetailsStatus.notFound ||
         ReportDetailsStatus.permissionDenied => (
-          'Report unavailable',
-          'This report was not found or you do not have access.',
+        'Report unavailable',
+        'This report was not found or you do not have access.',
         ),
         ReportDetailsStatus.identityChanged => (
-          'Session changed',
-          'Return to My Reports and open the report again.',
+        'Session changed',
+        'Return to My Reports and open the report again.',
         ),
         _ => ('Unable to load report', 'Check your connection and try again.'),
       };
@@ -1241,7 +1209,7 @@ class _ReportDetailsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 9),
                     Text(
-                      report.displayId,
+                      report.id,
                       style: TextStyle(
                         color: AdaptivePalette.muted,
                         fontSize: 12,
@@ -1288,7 +1256,7 @@ class _ReportDetailsScreen extends StatelessWidget {
               _DetailSection(
                 heading: 'Attached Photos',
                 child:
-                    attachedPhotos ??
+                attachedPhotos ??
                     DemoAttachedPhotos(
                       photos: report.id == 'CSR-2026-001'
                           ? DemoReportPhoto.samples
@@ -1330,27 +1298,29 @@ class DemoAttachedPhotos extends StatelessWidget {
       );
     }
 
-    final visiblePhotos = photos.take(3).toList();
+    final hasVideo = photos.any((p) => p.isVideo);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DemoPhotoStrip(
-          photos: visiblePhotos,
+          photos: photos,
           onOpen: (photo) => showDialog<void>(
             context: context,
             useSafeArea: false,
             barrierDismissible: false,
             builder: (_) => _DemoPhotoViewer(
-              photos: visiblePhotos,
-              initialIndex: visiblePhotos.indexOf(photo),
+              photos: photos,
+              initialIndex: photos.indexOf(photo),
             ),
           ),
         ),
         const SizedBox(height: 9),
         Text(
-          visiblePhotos.length == 1
+          hasVideo
+              ? 'Tap a photo or video to view'
+              : (photos.length == 1
               ? 'Tap to enlarge'
-              : 'Tap a photo to enlarge',
+              : 'Tap a photo to enlarge'),
           style: TextStyle(color: AdaptivePalette.muted, fontSize: 12),
         ),
       ],
@@ -1370,10 +1340,24 @@ class _DemoPhotoViewer extends StatefulWidget {
 
 class _DemoPhotoViewerState extends State<_DemoPhotoViewer> {
   late int _index = widget.initialIndex;
+  late final PageController _pageController =
+  PageController(initialPage: widget.initialIndex);
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final photo = widget.photos[_index];
+    final current = widget.photos[_index];
+    final headerLabel = current.isVideo
+        ? 'Video (${_index + 1} of ${widget.photos.length})'
+        : (widget.photos.length == 1
+        ? 'Photo'
+        : 'Photo ${_index + 1} of ${widget.photos.length}');
+
     return Dialog.fullscreen(
       backgroundColor: AdaptivePalette.surface,
       child: SafeArea(
@@ -1385,14 +1369,12 @@ class _DemoPhotoViewerState extends State<_DemoPhotoViewer> {
                 children: [
                   Expanded(
                     child: Text(
-                      widget.photos.length == 1
-                          ? 'Photo'
-                          : 'Photo ${_index + 1} of ${widget.photos.length}',
+                      headerLabel,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close photo',
+                    tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close),
                   ),
@@ -1402,9 +1384,23 @@ class _DemoPhotoViewerState extends State<_DemoPhotoViewer> {
             Expanded(
               child: KeyedSubtree(
                 key: const Key('report-photo-viewer'),
-                child: InteractiveViewer(
-                  key: ValueKey(photo),
-                  child: Center(child: photo.image(fit: BoxFit.contain)),
+                child: PageView.builder(
+                  controller: _pageController,
+                  itemCount: widget.photos.length,
+                  onPageChanged: (value) => setState(() => _index = value),
+                  itemBuilder: (context, i) {
+                    final item = widget.photos[i];
+                    if (item.isVideo) {
+                      return _FullScreenVideoSlide(
+                        key: ValueKey('video-${item.asset}'),
+                        url: item.asset,
+                      );
+                    }
+                    return InteractiveViewer(
+                      key: ValueKey(item),
+                      child: Center(child: item.image(fit: BoxFit.contain)),
+                    );
+                  },
                 ),
               ),
             ),
@@ -1413,17 +1409,23 @@ class _DemoPhotoViewerState extends State<_DemoPhotoViewer> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   IconButton(
-                    tooltip: 'Previous photo',
+                    tooltip: 'Previous',
                     onPressed: _index == 0
                         ? null
-                        : () => setState(() => _index--),
+                        : () => _pageController.previousPage(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                    ),
                     icon: const Icon(Icons.chevron_left),
                   ),
                   IconButton(
-                    tooltip: 'Next photo',
+                    tooltip: 'Next',
                     onPressed: _index == widget.photos.length - 1
                         ? null
-                        : () => setState(() => _index++),
+                        : () => _pageController.nextPage(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                    ),
                     icon: const Icon(Icons.chevron_right),
                   ),
                 ],
@@ -1431,6 +1433,92 @@ class _DemoPhotoViewerState extends State<_DemoPhotoViewer> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _FullScreenVideoSlide extends StatefulWidget {
+  const _FullScreenVideoSlide({super.key, required this.url});
+
+  final String url;
+
+  @override
+  State<_FullScreenVideoSlide> createState() => _FullScreenVideoSlideState();
+}
+
+class _FullScreenVideoSlideState extends State<_FullScreenVideoSlide> {
+  late final VideoPlayerController _controller =
+  VideoPlayerController.networkUrl(Uri.parse(widget.url));
+  late final Future<void> _ready = _controller.initialize();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onPlayerTick);
+  }
+
+  void _onPlayerTick() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onPlayerTick);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _togglePlay() {
+    if (_controller.value.isPlaying) {
+      _controller.pause();
+    } else {
+      if (_controller.value.position >= _controller.value.duration) {
+        _controller.seekTo(Duration.zero);
+      }
+      _controller.play();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _ready,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Video could not be played.'));
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final isPlaying = _controller.value.isPlaying;
+        return Center(
+          child: AspectRatio(
+            aspectRatio: _controller.value.aspectRatio,
+            child: GestureDetector(
+              onTap: _togglePlay,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  VideoPlayer(_controller),
+                  if (!isPlaying)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 52,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1533,8 +1621,8 @@ class _StatusTimeline extends StatelessWidget {
                   i < activeStep
                       ? Icons.check_rounded
                       : (i == activeStep
-                            ? Icons.circle
-                            : Icons.circle_outlined),
+                      ? Icons.circle
+                      : Icons.circle_outlined),
                   color: i <= activeStep ? Colors.white : AdaptivePalette.muted,
                   size: i == activeStep ? 10 : 14,
                 ),
